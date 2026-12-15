@@ -28,55 +28,98 @@ Desde la raíz del proyecto, con el entorno virtual del proyecto activado:
 python nodo.py
 ```
 
-El programa ejecuta toda la simulación y termina. Por ahora crea la red, programa
-el arranque de los cinco nodos y muestra sus mensajes de inicio:
+Si el entorno virtual no está activado, se puede usar directamente:
 
-```text
-[0 ms] [nodo1] Nodo iniciado
-[0 ms] [nodo2] Nodo iniciado
-[0 ms] [nodo3] Nodo iniciado
-[0 ms] [nodo4] Nodo iniciado
-[0 ms] [nodo5] Nodo iniciado
+```powershell
+.venv\Scripts\python.exe nodo.py
 ```
 
-## Arquitectura actual
+El programa ejecuta toda la simulación y termina sola; no deja procesos ni puertos
+abiertos. La salida muestra los eventos con su tiempo simulado en milisegundos.
 
-- Una `Timeline` con tiempo simulado en picosegundos.
-- Cinco nodos simulados: `nodo1` a `nodo5`.
+## Arquitectura
+
+- Una `Timeline` con duración de 15 segundos simulados y tiempo en picosegundos.
+- Cinco nodos simulados: `nodo1` a `nodo5`, con IDs numéricos 1 a 5.
 - Veinte `ClassicalChannel` unidireccionales (malla completa: dos por cada par de
-  nodos) con retardo de 1 ms.
-- Un `ProtocoloNodo` asociado a cada nodo.
+  nodos), con distancia de 1000 m y retardo de 1 ms.
+- Un `ProtocoloNodo` asociado a cada nodo, con su estado:
+  `id`, `lider`, `es_lider`, `en_eleccion`, `ultimo_latido`, `inicio`,
+  `activo` y `num_eleccion`.
+- Mensajes `Message` con tipo `TipoMensaje` y `payload` cuando se requiere
+  (por ejemplo, el ID del líder en `LIDER` y `LATIDO`).
+- Temporizadores y tareas periódicas implementados como `Event`/`Process`
+  programados en la timeline.
 
-## Mensajes y funcionamiento previstos
-
-Los mensajes serán objetos `Message` de SeQUeNCe con estos tipos:
+## Mensajes
 
 - `ELECCION`: un nodo consulta a los nodos de mayor ID.
 - `OK`: un nodo superior responde que está disponible.
 - `LIDER`: anuncia quién es el líder.
 - `LATIDO`: heartbeat periódico del líder.
 
-Comportamiento del algoritmo:
+## Funcionamiento
 
-1. Si un nodo no conoce líder tras `TIEMPO_INICIO`, inicia una elección.
-2. Envía `ELECCION` a los nodos con ID mayor.
+1. Al iniciar, cada nodo revisa periódicamente si conoce líder. Si tras
+   `TIEMPO_INICIO` no conoce ninguno, inicia una elección.
+2. Envía `ELECCION` a los nodos con ID mayor y programa un timeout de espera.
 3. Si un nodo superior recibe `ELECCION`, responde `OK` y, si corresponde, inicia
    su propia elección.
-4. Si el iniciador no recibe `OK` dentro de `TIEMPO_ESPERA_OK`, se proclama líder y
-   envía `LIDER` a todos.
-5. El líder envía `LATIDO` cada `INTERVALO_LATIDO`.
-6. Si un seguidor pasa `TIEMPO_FALLO` sin recibir latidos del líder, sospecha que
+4. Si el iniciador no recibe `OK` dentro de `TIEMPO_ESPERA_OK`, se proclama líder
+   y envía `LIDER` a todos los demás.
+5. Si un nodo recibe `OK` de un superior, espera el anuncio `LIDER`; si no llega a
+   tiempo, reintenta la elección.
+6. El líder envía `LATIDO` cada `INTERVALO_LATIDO`.
+7. Si un seguidor pasa `TIEMPO_FALLO` sin recibir latidos del líder, sospecha que
    falló e inicia una nueva elección.
+8. `caer()` y `recuperar()` simulan la caída y el reinicio de un nodo sin
+   terminar procesos reales.
 
-## Pruebas previstas
+## Escenario simulado
 
-- **Inicio:** los cinco nodos arrancan y el nodo 5 se proclama líder.
-- **Caída del líder:** se simula la caída del nodo 5 y el nodo 4 pasa a ser líder.
-- **Otra caída:** se simula la caída del nodo 4 y el nodo 3 pasa a ser líder.
-- **Recuperación:** el nodo 5 vuelve y retoma el liderazgo por tener el mayor ID.
+`main()` programa el siguiente escenario:
+
+| Tiempo simulado | Evento |
+|---|---|
+| 0 ms | Arrancan los cinco nodos |
+| 1500 ms | Elección inicial: `nodo5` se proclama líder |
+| 1501 ms | Los demás nodos aceptan a `nodo5` como líder |
+| 3000 ms | Cae `nodo5` |
+| 5250 ms | Los seguidores sospechan fallo del líder |
+| 6250 ms | `nodo4` se proclama nuevo líder |
+| 6500 ms | Cae `nodo4` |
+| 8500 ms | Los seguidores sospechan fallo del líder |
+| 9500 ms | `nodo3` se proclama nuevo líder |
+| 11000 ms | Se recupera `nodo5` |
+| 12500 ms | `nodo5` retoma el liderazgo y `nodo3` cede |
+
+Los tiempos de detección dependen de la revisión periódica cada 250 ms y del
+orden determinista de los eventos en la timeline.
+
+## Parámetros configurables
+
+Al inicio de `nodo.py` se pueden ajustar:
+
+```python
+SEGUNDO = 1_000_000_000_000
+MILISEGUNDO = 1_000_000_000
+
+RETARDO_CANAL = MILISEGUNDO
+DURACION_SIMULACION = 15 * SEGUNDO
+
+INTERVALO_LATIDO = 500 * MILISEGUNDO
+INTERVALO_REVISION = 250 * MILISEGUNDO
+TIEMPO_ESPERA_OK = 1000 * MILISEGUNDO
+TIEMPO_INICIO = 1500 * MILISEGUNDO
+TIEMPO_FALLO = 2000 * MILISEGUNDO
+
+MOMENTO_CAIDA_NODO5 = 3 * SEGUNDO
+MOMENTO_CAIDA_NODO4 = 6500 * MILISEGUNDO
+MOMENTO_RECUPERACION_NODO5 = 11 * SEGUNDO
+```
 
 ## Estado
 
-Base de simulación implementada: red de nodos con canales clásicos y arranque de
-la timeline. La mensajería y el protocolo de elección se incorporan en los
-siguientes pasos.
+La lógica base del sistema está implementada y el escenario cubre inicio, elección,
+caída del líder, segunda caída y recuperación. Queda pendiente la capa web
+interactiva para visualizar y controlar la simulación en tiempo real.
