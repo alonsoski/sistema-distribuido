@@ -5,9 +5,11 @@ un único líder usando una versión simplificada del algoritmo Bully: gana el n
 disponible con mayor identificador.
 
 La simulación se construye con SeQUeNCe, un simulador de eventos discretos para
-redes cuánticas. Por eso no hay sockets ni procesos independientes: los nodos son
-entidades simuladas dentro de una única `Timeline`, se comunican mediante canales
-clásicos con retardo configurable y el tiempo avanza en picosegundos simulados.
+redes cuánticas. Los nodos son entidades simuladas dentro de una única `Timeline`,
+se comunican entre sí mediante canales clásicos con retardo configurable y el tiempo
+avanza en picosegundos simulados. La comunicación entre nodos no usa sockets TCP ni
+procesos independientes; el WebSocket del modo web solo conecta el navegador con el
+servidor.
 
 El prototipo tiene dos formas de ejecución que comparten la misma lógica:
 `nodo.py` contiene el protocolo y la construcción de la simulación; ejecutarlo
