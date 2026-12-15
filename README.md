@@ -9,18 +9,31 @@ redes cuánticas. Por eso no hay sockets ni procesos independientes: los nodos s
 entidades simuladas dentro de una única `Timeline`, se comunican mediante canales
 clásicos con retardo configurable y el tiempo avanza en picosegundos simulados.
 
-Todo el código está en un solo archivo: `nodo.py`.
+El prototipo tiene dos formas de ejecución que comparten la misma lógica:
+`nodo.py` contiene el protocolo y la construcción de la simulación; ejecutarlo
+directamente corre un escenario fijo de consola, mientras que `servidor.py` usa esa
+misma lógica para ofrecer una interfaz web interactiva.
+
+Archivos principales:
+
+- `nodo.py`: `ProtocoloNodo`, construcción de la red (`crear_simulacion`), estado
+  (`estado_simulacion`) y escenario fijo de consola.
+- `servidor.py`: backend FastAPI + WebSocket y controlador que avanza la timeline
+  evento a evento en tiempo real.
+- `vista.html` y `app.js`: interfaz web de la malla, inspector y consola de eventos.
 
 ## Requisitos
 
 - Python 3.12 a 3.14.
-- SeQUeNCe 1.3.1:
+- Dependencias de `requirements.txt` (SeQUeNCe 1.3.1, FastAPI y Uvicorn):
 
 ```powershell
 pip install -r requirements.txt
 ```
 
 ## Cómo ejecutar
+
+### Modo consola (escenario fijo)
 
 Desde la raíz del proyecto, con el entorno virtual del proyecto activado:
 
@@ -34,12 +47,38 @@ Si el entorno virtual no está activado, se puede usar directamente:
 .venv\Scripts\python.exe nodo.py
 ```
 
-El programa ejecuta toda la simulación y termina sola; no deja procesos ni puertos
-abiertos. La salida muestra los eventos con su tiempo simulado en milisegundos.
+Este modo crea la simulación, programa el escenario fijo que se describe más abajo,
+ejecuta la timeline completa y termina sola; no deja procesos ni puertos abiertos.
+La salida muestra los eventos con su tiempo simulado en milisegundos.
+
+### Modo web interactivo
+
+```powershell
+.venv\Scripts\python.exe servidor.py
+```
+
+Luego abrir `http://127.0.0.1:8000` en el navegador. La simulación comienza cuando
+se conecta el primer cliente y avanza en tiempo real según la velocidad elegida
+(0.5x, 1x o 2x).
+
+En la interfaz se puede:
+
+- Ver la malla completa de 5 nodos y los 20 canales clásicos.
+- Hacer caer o levantar cualquier nodo desde su tarjeta o desde el inspector.
+- Si cae el líder, observar la detección de fallo y la elección del nuevo líder.
+- Ver en la consola de eventos los mismos registros que se imprimen en la consola
+  del IDE, filtrados por tipo (`ELECCION`, `OK`, `LIDER`, `LATIDO`, `Fallos`,
+  `SISTEMA`).
+- Pausar, reanudar, cambiar la velocidad y reiniciar la simulación.
+
+El backend no usa el escenario de caídas fijas: las caídas y recuperaciones ocurren
+solo cuando el usuario las provoca.
 
 ## Arquitectura
 
-- Una `Timeline` con duración de 15 segundos simulados y tiempo en picosegundos.
+- Una `Timeline` con tiempo simulado en picosegundos. En el escenario de consola
+  dura 15 segundos simulados; en el modo web se crea con una duración amplia y se
+  avanza evento a evento desde `servidor.py`.
 - Cinco nodos simulados: `nodo1` a `nodo5`, con IDs numéricos 1 a 5.
 - Veinte `ClassicalChannel` unidireccionales (malla completa: dos por cada par de
   nodos), con distancia de 1000 m y retardo de 1 ms.
@@ -50,6 +89,13 @@ abiertos. La salida muestra los eventos con su tiempo simulado en milisegundos.
   (por ejemplo, el ID del líder en `LIDER` y `LATIDO`).
 - Temporizadores y tareas periódicas implementados como `Event`/`Process`
   programados en la timeline.
+- `crear_simulacion()` permite construir la red sin programar caídas fijas y
+  acepta un notificador de eventos; el servidor lo usa para emitir logs y mensajes
+  por WebSocket.
+- El controlador de `servidor.py` reemplaza a `timeline.run()`: toma el siguiente
+  evento válido, espera el tiempo real correspondiente según la velocidad, ejecuta
+  el proceso y emite el estado actualizado. Entre eventos atiende comandos del
+  usuario (`caer`, `recuperar`, `pausar`, `reanudar`, `velocidad`, `reiniciar`).
 
 ## Mensajes
 
@@ -75,9 +121,10 @@ abiertos. La salida muestra los eventos con su tiempo simulado en milisegundos.
 8. `caer()` y `recuperar()` simulan la caída y el reinicio de un nodo sin
    terminar procesos reales.
 
-## Escenario simulado
+## Escenario simulado de consola
 
-`main()` programa el siguiente escenario:
+El `main()` de `nodo.py` programa el siguiente escenario fijo (solo aplica al modo
+consola; en el modo web las caídas las controla el usuario):
 
 | Tiempo simulado | Evento |
 |---|---|
@@ -120,6 +167,7 @@ MOMENTO_RECUPERACION_NODO5 = 11 * SEGUNDO
 
 ## Estado
 
-La lógica base del sistema está implementada y el escenario cubre inicio, elección,
-caída del líder, segunda caída y recuperación. Queda pendiente la capa web
-interactiva para visualizar y controlar la simulación en tiempo real.
+La lógica base del sistema está implementada y el escenario de consola cubre
+inicio, elección, caída del líder, segunda caída y recuperación. La interfaz web
+interactiva permite visualizar la malla, tumbar y recuperar nodos en tiempo real y
+ver la elección resultante cuando cae el líder.
