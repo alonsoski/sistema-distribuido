@@ -1,3 +1,5 @@
+from enum import Enum
+
 import sequence as sq
 
 SEGUNDO = 1_000_000_000_000
@@ -8,12 +10,22 @@ RETARDO_CANAL = MILISEGUNDO
 DURACION_SIMULACION = 10 * SEGUNDO
 
 
+class TipoMensaje(Enum):
+    HOLA = 1
+
+
 class ProtocoloNodo(sq.Protocol):
     def __init__(self, owner, nombre):
         super().__init__(owner, nombre)
 
+    def enviar(self, destino, tipo):
+        mensaje = sq.Message(tipo, self.name)
+        self.owner.send_message(destino, mensaje)
+        self.log(f"Envie {tipo.name} a {destino}")
+
     def received_message(self, src, msg):
-        return False
+        self.log(f"Recibi {msg.msg_type.name} de {src}")
+        return True
 
     def iniciar(self):
         self.log("Nodo iniciado")
@@ -51,6 +63,16 @@ def main():
 
     for protocolo in protocolos.values():
         timeline.schedule(sq.Event(0, sq.Process(protocolo, "iniciar", [])))
+    timeline.schedule(
+        sq.Event(
+            0,
+            sq.Process(
+                protocolos["nodo1"],
+                "enviar",
+                ["nodo2", TipoMensaje.HOLA],
+            ),
+        )
+    )
 
     timeline.init()
     timeline.run()
