@@ -7,7 +7,7 @@ MILISEGUNDO = 1_000_000_000
 
 NOMBRES = ["nodo1", "nodo2", "nodo3", "nodo4", "nodo5"]
 RETARDO_CANAL = MILISEGUNDO
-DURACION_SIMULACION = 10 * SEGUNDO
+DURACION_SIMULACION = 15 * SEGUNDO
 
 INTERVALO_LATIDO = 500 * MILISEGUNDO
 INTERVALO_REVISION = 250 * MILISEGUNDO
@@ -15,8 +15,9 @@ TIEMPO_ESPERA_OK = 1000 * MILISEGUNDO
 TIEMPO_INICIO = 1500 * MILISEGUNDO
 TIEMPO_FALLO = 2000 * MILISEGUNDO
 
-MOMENTO_CAIDA = 3 * SEGUNDO
-MOMENTO_RECUPERACION = 7 * SEGUNDO
+MOMENTO_CAIDA_NODO5 = 3 * SEGUNDO
+MOMENTO_CAIDA_NODO4 = 6500 * MILISEGUNDO
+MOMENTO_RECUPERACION_NODO5 = 11 * SEGUNDO
 
 
 class TipoMensaje(Enum):
@@ -282,11 +283,20 @@ def main():
         timeline.schedule(sq.Event(0, sq.Process(protocolo, "iniciar", [])))
 
     timeline.schedule(
-        sq.Event(MOMENTO_CAIDA, sq.Process(protocolos["nodo5"], "caer", []))
+        sq.Event(
+            MOMENTO_CAIDA_NODO5,
+            sq.Process(protocolos["nodo5"], "caer", []),
+        )
     )
     timeline.schedule(
         sq.Event(
-            MOMENTO_RECUPERACION,
+            MOMENTO_CAIDA_NODO4,
+            sq.Process(protocolos["nodo4"], "caer", []),
+        )
+    )
+    timeline.schedule(
+        sq.Event(
+            MOMENTO_RECUPERACION_NODO5,
             sq.Process(protocolos["nodo5"], "recuperar", []),
         )
     )
