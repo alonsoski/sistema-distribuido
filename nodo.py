@@ -32,7 +32,7 @@ def id_de(nombre):
 
 
 class ProtocoloNodo(sq.Protocol):
-    def __init__(self, owner, nombre, id_nodo):
+    def __init__(self, owner, nombre, id_nodo, notificador=None):
         super().__init__(owner, nombre)
         self.id = id_nodo
         self.lider = None
@@ -42,16 +42,38 @@ class ProtocoloNodo(sq.Protocol):
         self.inicio = owner.timeline.now()
         self.activo = True
         self.num_eleccion = 0
+        self.notificador = notificador
 
-    def log(self, texto):
+    def log(self, texto, categoria="SISTEMA"):
         ahora_ms = self.owner.timeline.now() // MILISEGUNDO
         print(f"[{ahora_ms} ms] [{self.owner.name}] {texto}", flush=True)
+        if self.notificador:
+            self.notificador(
+                {
+                    "tipo": "log",
+                    "time_ms": ahora_ms,
+                    "node": self.owner.name,
+                    "node_id": self.id,
+                    "categoria": categoria,
+                    "mensaje": texto,
+                }
+            )
 
     def enviar(self, destino, tipo, datos=None):
         mensaje = sq.Message(tipo, self.name)
         mensaje.payload = datos
         self.owner.send_message(destino, mensaje)
-        self.log(f"Envie {tipo.name} a {destino}")
+        self.log(f"Envie {tipo.name} a {destino}", tipo.name)
+        if self.notificador:
+            self.notificador(
+                {
+                    "tipo": "mensaje",
+                    "from": self.id,
+                    "to": id_de(destino),
+                    "mensaje": tipo.name,
+                    "time_ms": self.owner.timeline.now() // MILISEGUNDO,
+                }
+            )
 
     def iniciar(self):
         self.inicio = self.owner.timeline.now()
@@ -78,7 +100,8 @@ class ProtocoloNodo(sq.Protocol):
                     iniciar = True
             elif ahora - self.ultimo_latido > TIEMPO_FALLO:
                 self.log(
-                    f"No recibo latidos del lider {self.lider}; sospecho fallo"
+                    f"No recibo latidos del lider {self.lider}; sospecho fallo",
+                    "Fallos",
                 )
                 self.lider = None
                 iniciar = True
@@ -102,7 +125,7 @@ class ProtocoloNodo(sq.Protocol):
         token = self.num_eleccion
         superiores = [n for n in NOMBRES if id_de(n) > self.id]
 
-        self.log("Inicio eleccion; consulto a los nodos superiores")
+        self.log("Inicio eleccion; consulto a los nodos superiores", "ELECCION")
         for destino in superiores:
             self.enviar(destino, TipoMensaje.ELECCION)
 
@@ -121,7 +144,7 @@ class ProtocoloNodo(sq.Protocol):
             return
         if self.lider is not None and self.lider > self.id:
             self.en_eleccion = False
-            self.log(f"El nodo {self.lider} fue anunciado como lider; cedo")
+            self.log(f"El nodo {self.lider} fue anunciado como lider; cedo", "LIDER")
             return
         self.proclamar_lider()
 
@@ -132,7 +155,7 @@ class ProtocoloNodo(sq.Protocol):
             self.en_eleccion = False
             return
         self.en_eleccion = False
-        self.log("No llego LIDER; reintento eleccion")
+        self.log("No llego LIDER; reintento eleccion", "ELECCION")
         self.iniciar_eleccion()
 
     def proclamar_lider(self):
@@ -142,7 +165,7 @@ class ProtocoloNodo(sq.Protocol):
         self.lider = self.id
         self.ultimo_latido = self.owner.timeline.now()
         self.en_eleccion = False
-        self.log("No hubo respuesta de nodos superiores: soy el nuevo lider")
+        self.log("No hubo respuesta de nodos superiores: soy el nuevo lider", "LIDER")
         for destino in NOMBRES:
             if destino != self.owner.name:
                 self.enviar(destino, TipoMensaje.LIDER, {"lider": self.id})
@@ -177,19 +200,19 @@ class ProtocoloNodo(sq.Protocol):
                 self.en_eleccion = False
             if anterior != lider:
                 if era_lider and lider > self.id:
-                    self.log(f"El nodo {lider} asumio el liderazgo; cedo")
+                    self.log(f"El nodo {lider} asumio el liderazgo; cedo", "LIDER")
                 elif por_latido:
-                    self.log(f"Lider actualizado por latido: nodo {lider}")
+                    self.log(f"Lider actualizado por latido: nodo {lider}", "LIDER")
                 else:
-                    self.log(f"Nuevo lider: nodo {lider}")
+                    self.log(f"Nuevo lider: nodo {lider}", "LIDER")
         elif not por_latido:
-            self.log(f"Anuncio de lider {lider} ignorado")
+            self.log(f"Anuncio de lider {lider} ignorado", "LIDER")
 
     def received_message(self, src, msg):
         if not self.activo:
             return True
         emisor = id_de(src)
-        self.log(f"Recibi {msg.msg_type.name} del nodo {emisor}")
+        self.log(f"Recibi {msg.msg_type.name} del nodo {emisor}", msg.msg_type.name)
 
         if msg.msg_type == TipoMensaje.ELECCION:
             if self.id > emisor:
@@ -209,7 +232,7 @@ class ProtocoloNodo(sq.Protocol):
             if emisor > self.id and self.en_eleccion:
                 self.num_eleccion += 1
                 token = self.num_eleccion
-                self.log("Recibi OK de un nodo superior; espero al nuevo lider")
+                self.log("Recibi OK de un nodo superior; espero al nuevo lider", "OK")
                 self.owner.timeline.schedule(
                     sq.Event(
                         self.owner.timeline.now() + TIEMPO_ESPERA_OK,
@@ -238,7 +261,7 @@ class ProtocoloNodo(sq.Protocol):
         self.es_lider = False
         self.en_eleccion = False
         self.num_eleccion += 1
-        self.log("Nodo fuera de servicio")
+        self.log("Nodo fuera de servicio", "Fallos")
 
     def recuperar(self):
         if self.activo:
@@ -251,12 +274,12 @@ class ProtocoloNodo(sq.Protocol):
         self.ultimo_latido = ahora
         self.inicio = ahora
         self.num_eleccion += 1
-        self.log("Nodo recuperado")
+        self.log("Nodo recuperado", "Fallos")
         self.programar_revision()
 
 
-def crear_red():
-    timeline = sq.Timeline(stop_time=DURACION_SIMULACION)
+def crear_red(duracion=DURACION_SIMULACION):
+    timeline = sq.Timeline(stop_time=duracion)
     timeline.show_progress = False
     nodos = {nombre: sq.Node(nombre, timeline) for nombre in NOMBRES}
     for origen in NOMBRES:
@@ -273,14 +296,48 @@ def crear_red():
     return timeline, nodos
 
 
-def main():
-    timeline, nodos = crear_red()
+def crear_simulacion(notificador=None, duracion=DURACION_SIMULACION):
+    timeline, nodos = crear_red(duracion)
     protocolos = {}
     for id_nodo, nombre in enumerate(NOMBRES, start=1):
-        protocolo = ProtocoloNodo(nodos[nombre], "bully", id_nodo)
+        protocolo = ProtocoloNodo(nodos[nombre], "bully", id_nodo, notificador)
         nodos[nombre].protocols.append(protocolo)
         protocolos[nombre] = protocolo
         timeline.schedule(sq.Event(0, sq.Process(protocolo, "iniciar", [])))
+    return timeline, nodos, protocolos
+
+
+def estado_simulacion(timeline, protocolos):
+    nodos = {}
+    for nombre, protocolo in protocolos.items():
+        nodos[str(protocolo.id)] = {
+            "id": protocolo.id,
+            "name": nombre,
+            "activo": protocolo.activo,
+            "es_lider": protocolo.es_lider,
+            "lider": protocolo.lider,
+            "en_eleccion": protocolo.en_eleccion,
+            "inicio_ms": protocolo.inicio / MILISEGUNDO,
+            "ultimo_latido_ms": protocolo.ultimo_latido / MILISEGUNDO,
+        }
+    lideres = [
+        protocolo.id
+        for protocolo in protocolos.values()
+        if protocolo.activo and protocolo.es_lider
+    ]
+    return {
+        "time_ms": timeline.now() / MILISEGUNDO,
+        "nodos": nodos,
+        "lider": lideres[0] if lideres else None,
+        "eleccion_en_curso": any(
+            protocolo.activo and protocolo.en_eleccion
+            for protocolo in protocolos.values()
+        ),
+    }
+
+
+def main():
+    timeline, nodos, protocolos = crear_simulacion()
 
     timeline.schedule(
         sq.Event(
