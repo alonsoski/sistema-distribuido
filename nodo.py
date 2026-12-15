@@ -1,80 +1,59 @@
-import json
-import socket
-import sys
-import threading
+import sequence as sq
 
-# Direcciones locales de los cinco nodos.
-NODOS = {1: 7001, 2: 7002, 3: 7003, 4: 7004, 5: 7005}
-HOST = "127.0.0.1"
-TIMEOUT_TCP = 0.3
+SEGUNDO = 1_000_000_000_000
+MILISEGUNDO = 1_000_000_000
+
+NOMBRES = ["nodo1", "nodo2", "nodo3", "nodo4", "nodo5"]
+RETARDO_CANAL = MILISEGUNDO
+DURACION_SIMULACION = 10 * SEGUNDO
 
 
-class Nodo:
-    def __init__(self, id_nodo):
-        self.id = id_nodo
+class ProtocoloNodo(sq.Protocol):
+    def __init__(self, owner, nombre):
+        super().__init__(owner, nombre)
+
+    def received_message(self, src, msg):
+        return False
+
+    def iniciar(self):
+        self.log("Nodo iniciado")
 
     def log(self, texto):
-        print(f"[Nodo {self.id}] {texto}", flush=True)
+        ahora_ms = self.owner.timeline.now() // MILISEGUNDO
+        print(f"[{ahora_ms} ms] [{self.owner.name}] {texto}", flush=True)
 
-    def enviar(self, destino, datos):
-        mensaje = dict(datos)
-        mensaje["emisor"] = self.id
-        try:
-            with socket.create_connection(
-                (HOST, NODOS[destino]), timeout=TIMEOUT_TCP
-            ) as conexion:
-                conexion.sendall((json.dumps(mensaje) + "\n").encode("utf-8"))
-            return True
-        except OSError:
-            return False
 
-    def procesar(self, mensaje):
-        emisor = mensaje.get("emisor")
-        if not isinstance(emisor, int) or emisor == self.id:
-            return
-        self.log(f"Recibi {mensaje.get('tipo')} del nodo {emisor}")
-
-    def atender_conexion(self, conexion):
-        try:
-            with conexion:
-                conexion.settimeout(1.0)
-                archivo = conexion.makefile("r", encoding="utf-8")
-                linea = archivo.readline()
-                if not linea:
-                    return
-                mensaje = json.loads(linea)
-                if isinstance(mensaje, dict):
-                    self.procesar(mensaje)
-        except (OSError, ValueError):
-            pass
-
-    def escuchar(self):
-        servidor = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        servidor.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        servidor.bind((HOST, NODOS[self.id]))
-        servidor.listen(10)
-        servidor.settimeout(0.5)
-        self.log(f"Escuchando en {HOST}:{NODOS[self.id]}")
-        try:
-            while True:
-                try:
-                    conexion, _ = servidor.accept()
-                except socket.timeout:
-                    continue
-                threading.Thread(
-                    target=self.atender_conexion, args=(conexion,), daemon=True
-                ).start()
-        except KeyboardInterrupt:
-            self.log("Nodo detenido")
-        finally:
-            servidor.close()
+def crear_red():
+    timeline = sq.Timeline(stop_time=DURACION_SIMULACION)
+    timeline.show_progress = False
+    nodos = {nombre: sq.Node(nombre, timeline) for nombre in NOMBRES}
+    for origen in NOMBRES:
+        for destino in NOMBRES:
+            if origen == destino:
+                continue
+            canal = sq.ClassicalChannel(
+                f"cc.{origen}.{destino}",
+                timeline,
+                distance=1000,
+                delay=RETARDO_CANAL,
+            )
+            canal.set_ends(nodos[origen], destino)
+    return timeline, nodos
 
 
 def main():
-    if len(sys.argv) != 2 or not sys.argv[1].isdigit() or int(sys.argv[1]) not in NODOS:
-        print("Uso: python nodo.py <id>   (id entre 1 y 5)")
-        raise SystemExit(1)
-    Nodo(int(sys.argv[1])).escuchar()
+    timeline, nodos = crear_red()
+    protocolos = {}
+    for nombre, nodo in nodos.items():
+        protocolo = ProtocoloNodo(nodo, "bully")
+        nodo.protocols.append(protocolo)
+        protocolos[nombre] = protocolo
+
+    for protocolo in protocolos.values():
+        timeline.schedule(sq.Event(0, sq.Process(protocolo, "iniciar", [])))
+
+    timeline.init()
+    timeline.run()
 
 
 if __name__ == "__main__":
